@@ -2,74 +2,54 @@ import javax.swing.*;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.geom.QuadCurve2D;
-import java.util.*;
 import java.util.List;
 
 /**
- * Custom JPanel rendering the Resource Allocation Graph (RAG) via Graphics2D.
- * Processes appear as circles, Resources as rounded squares, Allocations as solid
- * arrows, Requests as dashed arrows, and deadlocked nodes/edges in red.
- * Supports interactive dragging of all nodes.
+ * Draws the Resource Allocation Graph on a Swing JPanel.
+ * Processes = Circles, Resources = Squares, Solid = Allocated, Dashed = Request.
  */
 public class GraphPanel extends JPanel {
-    private static final int PROCESS_RADIUS = 28;
-    private static final int RESOURCE_HALF = 28;
-
+    private static final int SIZE = 28;
     private SimulationModel model;
-    private String draggedNodeId = null;
-    private boolean draggedIsProcess = false;
+    private SimulationModel.SimProcess draggedProc = null;
+    private SimulationModel.SimResource draggedRes = null;
 
     public GraphPanel(SimulationModel model) {
         this.model = model;
-        setBackground(new Color(248, 250, 252));
+        setBackground(Color.WHITE);
 
-        MouseAdapter dragHandler = new MouseAdapter() {
-            @Override
+        // Allow dragging nodes with the mouse
+        MouseAdapter mouse = new MouseAdapter() {
             public void mousePressed(MouseEvent e) {
-                Point p = e.getPoint();
-                for (SimulationModel.SimProcess proc : GraphPanel.this.model.getProcesses().values()) {
-                    if (proc.getPosition().distance(p) <= PROCESS_RADIUS + 6) {
-                        draggedNodeId = proc.getId();
-                        draggedIsProcess = true;
-                        setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
+                for (SimulationModel.SimProcess p : GraphPanel.this.model.processes) {
+                    if (Math.abs(e.getX() - p.x) <= SIZE && Math.abs(e.getY() - p.y) <= SIZE) {
+                        draggedProc = p;
                         return;
                     }
                 }
-                for (SimulationModel.SimResource res : GraphPanel.this.model.getResources().values()) {
-                    Point rp = res.getPosition();
-                    if (Math.abs(p.x - rp.x) <= RESOURCE_HALF + 6 && Math.abs(p.y - rp.y) <= RESOURCE_HALF + 6) {
-                        draggedNodeId = res.getId();
-                        draggedIsProcess = false;
-                        setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
+                for (SimulationModel.SimResource r : GraphPanel.this.model.resources) {
+                    if (Math.abs(e.getX() - r.x) <= SIZE && Math.abs(e.getY() - r.y) <= SIZE) {
+                        draggedRes = r;
                         return;
                     }
                 }
             }
 
-            @Override
             public void mouseDragged(MouseEvent e) {
-                if (draggedNodeId == null) return;
-                int x = Math.max(45, Math.min(getWidth() - 45, e.getX()));
-                int y = Math.max(45, Math.min(getHeight() - 45, e.getY()));
-                if (draggedIsProcess) {
-                    SimulationModel.SimProcess proc = GraphPanel.this.model.getProcesses().get(draggedNodeId);
-                    if (proc != null) proc.setPosition(new Point(x, y));
-                } else {
-                    SimulationModel.SimResource res = GraphPanel.this.model.getResources().get(draggedNodeId);
-                    if (res != null) res.setPosition(new Point(x, y));
-                }
+                int x = Math.max(40, Math.min(getWidth() - 40, e.getX()));
+                int y = Math.max(40, Math.min(getHeight() - 40, e.getY()));
+                if (draggedProc != null) { draggedProc.x = x; draggedProc.y = y; }
+                if (draggedRes != null) { draggedRes.x = x; draggedRes.y = y; }
                 repaint();
             }
 
-            @Override
             public void mouseReleased(MouseEvent e) {
-                draggedNodeId = null;
-                setCursor(Cursor.getDefaultCursor());
+                draggedProc = null;
+                draggedRes = null;
             }
         };
-        addMouseListener(dragHandler);
-        addMouseMotionListener(dragHandler);
+        addMouseListener(mouse);
+        addMouseMotionListener(mouse);
     }
 
     public void setModel(SimulationModel model) {
@@ -80,165 +60,89 @@ public class GraphPanel extends JPanel {
     @Override
     protected void paintComponent(Graphics g) {
         super.paintComponent(g);
-        Graphics2D g2 = (Graphics2D) g.create();
+        Graphics2D g2 = (Graphics2D) g;
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
 
-        drawDotGrid(g2);
-
-        Map<String, SimulationModel.SimProcess> procs = model.getProcesses();
-        Map<String, SimulationModel.SimResource> ress = model.getResources();
-        Set<String> deadNodes = model.getDeadlockedNodeIds();
-        Set<String> deadEdges = model.getDeadlockedEdges();
-
-        // Draw Allocation Edges (Resource -> Process, solid)
-        for (Map.Entry<String, List<String>> entry : model.getAllocations().entrySet()) {
-            SimulationModel.SimResource res = ress.get(entry.getKey());
-            if (res == null) continue;
-            Map<String, Integer> counts = new LinkedHashMap<>();
-            for (String pId : entry.getValue()) {
-                counts.put(pId, counts.getOrDefault(pId, 0) + 1);
+        synchronized (model) {
+            // 1. Draw Allocation Arrows first (Resource -> Process, solid blue)
+            for (SimulationModel.SimResource r : model.resources) {
+                List<String> holders = model.allocations.get(r.id);
+                if (holders == null) continue;
+                for (String pId : holders) {
+                    SimulationModel.SimProcess p = model.findProcess(pId);
+                    if (p == null) continue;
+                    Color c = model.deadlockedEdges.contains(r.id + "->" + p.id) ? Color.RED : Color.BLUE;
+                    drawArrow(g2, r.x, r.y - 8, p.x, p.y - 8, c, false);
+                }
             }
-            for (Map.Entry<String, Integer> countEntry : counts.entrySet()) {
-                SimulationModel.SimProcess proc = procs.get(countEntry.getKey());
-                if (proc == null) continue;
-                boolean isDead = deadEdges.contains(res.getId() + "->" + proc.getId());
-                Color color = isDead ? new Color(220, 38, 38) : new Color(2, 132, 199);
-                String label = countEntry.getValue() > 1 ? "ALLOC x" + countEntry.getValue() : "ALLOC";
-                drawDirectedEdge(g2, res.getPosition(), proc.getPosition(), RESOURCE_HALF, PROCESS_RADIUS, color, false, label, -16);
+
+            // 2. Draw Request Arrows (Process -> Resource, dashed orange)
+            for (SimulationModel.SimProcess p : model.processes) {
+                List<String> reqs = model.requests.get(p.id);
+                if (reqs == null) continue;
+                for (String rId : reqs) {
+                    SimulationModel.SimResource r = model.findResource(rId);
+                    if (r == null) continue;
+                    Color c = model.deadlockedEdges.contains(p.id + "->" + r.id) ? Color.RED : Color.ORANGE.darker();
+                    drawArrow(g2, p.x, p.y + 8, r.x, r.y + 8, c, true);
+                }
+            }
+
+            // 3. Draw Processes as Circles (drawn on top of line ends)
+            for (SimulationModel.SimProcess p : model.processes) {
+                boolean dead = model.deadlockedNodes.contains(p.id);
+                g2.setColor(dead ? new Color(255, 220, 220) : Color.WHITE);
+                g2.fillOval(p.x - SIZE, p.y - SIZE, SIZE * 2, SIZE * 2);
+                g2.setColor(dead ? Color.RED : Color.BLACK);
+                g2.setStroke(new BasicStroke(2f));
+                g2.drawOval(p.x - SIZE, p.y - SIZE, SIZE * 2, SIZE * 2);
+                drawCentered(g2, p.id, p.x, p.y - 2);
+                drawCentered(g2, "P" + p.priority, p.x, p.y + 14);
+            }
+
+            // 4. Draw Resources as Squares
+            for (SimulationModel.SimResource r : model.resources) {
+                boolean dead = model.deadlockedNodes.contains(r.id);
+                g2.setColor(dead ? new Color(255, 220, 220) : new Color(235, 245, 255));
+                g2.fillRect(r.x - SIZE, r.y - SIZE, SIZE * 2, SIZE * 2);
+                g2.setColor(dead ? Color.RED : Color.BLUE);
+                g2.setStroke(new BasicStroke(2f));
+                g2.drawRect(r.x - SIZE, r.y - SIZE, SIZE * 2, SIZE * 2);
+                g2.setColor(dead ? Color.RED : Color.BLACK);
+                drawCentered(g2, r.id, r.x, r.y - 2);
+                drawCentered(g2, r.available + "/" + r.total, r.x, r.y + 14);
             }
         }
 
-        // Draw Request Edges (Process -> Resource, dashed)
-        for (Map.Entry<String, Set<String>> entry : model.getRequests().entrySet()) {
-            SimulationModel.SimProcess proc = procs.get(entry.getKey());
-            if (proc == null) continue;
-            for (String rId : entry.getValue()) {
-                SimulationModel.SimResource res = ress.get(rId);
-                if (res == null) continue;
-                boolean isDead = deadEdges.contains(proc.getId() + "->" + res.getId());
-                Color color = isDead ? new Color(220, 38, 38) : new Color(217, 119, 6);
-                drawDirectedEdge(g2, proc.getPosition(), res.getPosition(), PROCESS_RADIUS, RESOURCE_HALF, color, true, "REQ", 16);
-            }
-        }
-
-        // Draw Processes as Circles
-        for (SimulationModel.SimProcess proc : procs.values()) {
-            drawProcessNode(g2, proc, deadNodes.contains(proc.getId()));
-        }
-
-        // Draw Resources as Squares
-        for (SimulationModel.SimResource res : ress.values()) {
-            drawResourceNode(g2, res, deadNodes.contains(res.getId()));
-        }
-
-        drawLegend(g2, !deadNodes.isEmpty());
-        g2.dispose();
+        g2.setColor(Color.DARK_GRAY);
+        g2.drawString("Circle = Process | Square = Resource | Solid = Allocated | Dashed = Request | Red = Deadlock", 12, 20);
     }
 
-    private void drawDotGrid(Graphics2D g2) {
-        g2.setColor(new Color(226, 232, 240));
-        for (int x = 20; x < getWidth(); x += 24) {
-            for (int y = 20; y < getHeight(); y += 24) {
-                g2.fillOval(x, y, 2, 2);
-            }
-        }
+    private void drawCentered(Graphics2D g2, String text, int x, int y) {
+        int w = g2.getFontMetrics().stringWidth(text);
+        g2.drawString(text, x - w / 2, y);
     }
 
-    private void drawDirectedEdge(
-            Graphics2D g2, Point from, Point to, int startOffset, int endOffset,
-            Color color, boolean dashed, String label, int curveOffset) {
-        double dx = to.x - from.x;
-        double dy = to.y - from.y;
-        double dist = Math.hypot(dx, dy);
-        if (dist < 1) return;
-
-        double ux = dx / dist;
-        double uy = dy / dist;
-        double sx = from.x + ux * startOffset;
-        double sy = from.y + uy * startOffset;
-        double ex = to.x - ux * (endOffset + 6);
-        double ey = to.y - uy * (endOffset + 6);
-
-        double mx = (sx + ex) / 2.0 - uy * curveOffset;
-        double my = (sy + ey) / 2.0 + ux * curveOffset;
-
+    // Draws a line and puts an arrowhead near the midpoint so nodes never hide it
+    private void drawArrow(Graphics2D g2, int x1, int y1, int x2, int y2, Color color, boolean dashed) {
         g2.setColor(color);
-        Stroke oldStroke = g2.getStroke();
         if (dashed) {
-            g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 0, new float[]{7f, 5f}, 0));
+            g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_BEVEL, 0, new float[]{6}, 0));
         } else {
-            g2.setStroke(new BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.setStroke(new BasicStroke(2f));
         }
-        g2.draw(new QuadCurve2D.Double(sx, sy, mx, my, ex, ey));
-        g2.setStroke(oldStroke);
+        g2.drawLine(x1, y1, x2, y2);
+        g2.setStroke(new BasicStroke(1f));
 
-        // Arrowhead aligned with curve tangent at endpoint
-        double angle = Math.atan2(ey - my, ex - mx);
-        int arrowSize = 9;
-        Polygon arrow = new Polygon();
-        arrow.addPoint((int) ex, (int) ey);
-        arrow.addPoint((int) (ex - arrowSize * Math.cos(angle - Math.PI / 6)), (int) (ey - arrowSize * Math.sin(angle - Math.PI / 6)));
-        arrow.addPoint((int) (ex - arrowSize * Math.cos(angle + Math.PI / 6)), (int) (ey - arrowSize * Math.sin(angle + Math.PI / 6)));
-        g2.fill(arrow);
-
-        g2.setFont(new Font(Font.MONOSPACED, Font.BOLD, 10));
-        g2.drawString(label, (int) mx - 14, (int) my - 4);
-    }
-
-    private void drawProcessNode(Graphics2D g2, SimulationModel.SimProcess proc, boolean deadlocked) {
-        Point p = proc.getPosition();
-        int r = PROCESS_RADIUS;
-
-        g2.setColor(deadlocked ? new Color(254, 226, 226) : Color.WHITE);
-        g2.fillOval(p.x - r, p.y - r, r * 2, r * 2);
-
-        g2.setColor(deadlocked ? new Color(220, 38, 38) : new Color(15, 23, 42));
-        g2.setStroke(new BasicStroke(deadlocked ? 3.0f : 2.0f));
-        g2.drawOval(p.x - r, p.y - r, r * 2, r * 2);
-
-        g2.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 13));
-        FontMetrics fm = g2.getFontMetrics();
-        g2.drawString(proc.getId(), p.x - fm.stringWidth(proc.getId()) / 2, p.y + 2);
-
-        g2.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 10));
-        String prio = "P" + proc.getPriority();
-        FontMetrics pfm = g2.getFontMetrics();
-        g2.setColor(deadlocked ? new Color(185, 28, 28) : new Color(71, 85, 105));
-        g2.drawString(prio, p.x - pfm.stringWidth(prio) / 2, p.y + 15);
-    }
-
-    private void drawResourceNode(Graphics2D g2, SimulationModel.SimResource res, boolean deadlocked) {
-        Point p = res.getPosition();
-        int h = RESOURCE_HALF;
-
-        g2.setColor(deadlocked ? new Color(254, 226, 226) : new Color(241, 245, 249));
-        g2.fillRoundRect(p.x - h, p.y - h, h * 2, h * 2, 10, 10);
-
-        g2.setColor(deadlocked ? new Color(220, 38, 38) : new Color(2, 132, 199));
-        g2.setStroke(new BasicStroke(deadlocked ? 3.0f : 2.0f));
-        g2.drawRoundRect(p.x - h, p.y - h, h * 2, h * 2, 10, 10);
-
-        g2.setColor(deadlocked ? new Color(185, 28, 28) : new Color(15, 23, 42));
-        g2.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 13));
-        FontMetrics fm = g2.getFontMetrics();
-        g2.drawString(res.getId(), p.x - fm.stringWidth(res.getId()) / 2, p.y + 2);
-
-        String inst = res.getAvailableInstances() + "/" + res.getTotalInstances();
-        g2.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 10));
-        FontMetrics ifm = g2.getFontMetrics();
-        g2.setColor(deadlocked ? new Color(185, 28, 28) : new Color(71, 85, 105));
-        g2.drawString(inst, p.x - ifm.stringWidth(inst) / 2, p.y + 15);
-    }
-
-    private void drawLegend(Graphics2D g2, boolean deadlockActive) {
-        g2.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));
-        g2.setColor(new Color(71, 85, 105));
-        g2.drawString("Circle = Process | Square = Resource | Solid = Allocated | Dashed = Request | Drag nodes to move", 16, 22);
-        if (deadlockActive) {
-            g2.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12));
-            g2.setColor(new Color(220, 38, 38));
-            g2.drawString("STATUS: DEADLOCK CYCLE DETECTED (RED)", 16, 40);
-        }
+        // Draw small arrowhead at the midpoint pointing from (x1,y1) -> (x2,y2)
+        int mx = (x1 + x2) / 2;
+        int my = (y1 + y2) / 2;
+        double angle = Math.atan2(y2 - y1, x2 - x1);
+        int arrowSize = 10;
+        int ax1 = (int) (mx - arrowSize * Math.cos(angle - 0.5));
+        int ay1 = (int) (my - arrowSize * Math.sin(angle - 0.5));
+        int ax2 = (int) (mx - arrowSize * Math.cos(angle + 0.5));
+        int ay2 = (int) (my - arrowSize * Math.sin(angle + 0.5));
+        g2.fillPolygon(new int[]{mx, ax1, ax2}, new int[]{my, ay1, ay2}, 3);
     }
 }

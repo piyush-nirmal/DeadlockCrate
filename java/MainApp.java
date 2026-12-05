@@ -1,293 +1,285 @@
 import javax.swing.*;
-import javax.swing.border.EmptyBorder;
 import javax.swing.border.TitledBorder;
 import java.awt.*;
 import java.io.File;
-import java.text.SimpleDateFormat;
-import java.util.Date;
 
 /**
- * DeadlockCrate - OS Deadlock Simulator (Swing BorderLayout Dashboard).
- * Compile & run: javac *.java && java MainApp
+ * DeadlockCrate - OS Deadlock Simulator (Swing BorderLayout).
+ * Compile & Run: javac *.java && java MainApp
  */
 public class MainApp extends JFrame {
     private SimulationModel model = new SimulationModel();
-    private final GraphPanel graphPanel = new GraphPanel(model);
-    private ThreadSimulator threadSim;
+    private GraphPanel graphPanel = new GraphPanel(model);
+    private ThreadSimulator threadSim = new ThreadSimulator(model, this);
 
-    private final JTextField procIdField = new JTextField("P3", 5);
-    private final JSpinner procPrioSpinner = new JSpinner(new SpinnerNumberModel(5, 1, 10, 1));
-    private final JTextField resIdField = new JTextField("R3", 5);
-    private final JSpinner resInstSpinner = new JSpinner(new SpinnerNumberModel(1, 1, 10, 1));
+    private JTextField procIdField = new JTextField("P3", 5);
+    private JTextField procPrioField = new JTextField("5", 3);
+    private JTextField resIdField = new JTextField("R3", 5);
+    private JTextField resInstField = new JTextField("1", 3);
 
-    private final JComboBox<String> procCombo = new JComboBox<>();
-    private final JComboBox<String> resCombo = new JComboBox<>();
-    private final JButton threadSimBtn = new JButton("Run Thread Simulation");
-    private final JTextArea logArea = new JTextArea(7, 80);
+    private JComboBox<String> procCombo = new JComboBox<>();
+    private JComboBox<String> resCombo = new JComboBox<>();
+    private JButton threadBtn = new JButton("Run Thread Simulation");
+    private JTextArea logArea = new JTextArea(6, 70);
 
     public MainApp() {
         super("DeadlockCrate - OS Deadlock Simulator");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(1120, 740);
+        setSize(1020, 680);
         setLocationRelativeTo(null);
-        setLayout(new BorderLayout(10, 10));
+        setLayout(new BorderLayout(8, 8));
 
-        threadSim = new ThreadSimulator(model, this::appendLog, this::refreshUI);
-
-        add(buildWestControlPanel(), BorderLayout.WEST);
+        add(buildWestPanel(), BorderLayout.WEST);
         add(graphPanel, BorderLayout.CENTER);
-        add(buildSouthLogPanel(), BorderLayout.SOUTH);
+        add(buildSouthPanel(), BorderLayout.SOUTH);
 
         model.loadDeadlockPreset();
-        appendLog("Initialized DeadlockCrate with classic circular-wait preset (P1 <-> P2).");
+        log("Loaded deadlock preset (P1 holds R1 & requests R2; P2 holds R2 & requests R1).");
         refreshUI();
     }
 
-    private JPanel buildWestControlPanel() {
+    private JPanel buildWestPanel() {
         JPanel west = new JPanel();
         west.setLayout(new BoxLayout(west, BoxLayout.Y_AXIS));
-        west.setBorder(new EmptyBorder(10, 10, 10, 4));
-        west.setPreferredSize(new Dimension(290, 0));
+        west.setPreferredSize(new Dimension(265, 0));
 
-        // 1. Process Management
-        JPanel procPanel = new JPanel(new GridLayout(0, 2, 6, 6));
-        procPanel.setBorder(new TitledBorder("Process Management"));
-        procPanel.add(new JLabel("Process ID:"));
+        // 1. Processes
+        JPanel procPanel = new JPanel(new GridLayout(0, 2, 5, 5));
+        procPanel.setBorder(new TitledBorder("Processes"));
+        procPanel.add(new JLabel("ID:"));
         procPanel.add(procIdField);
         procPanel.add(new JLabel("Priority (1-10):"));
-        procPanel.add(procPrioSpinner);
+        procPanel.add(procPrioField);
 
         JButton addProcBtn = new JButton("Add Process");
-        addProcBtn.addActionListener(e -> {
-            try {
-                String id = procIdField.getText();
-                int prio = (Integer) procPrioSpinner.getValue();
-                model.addProcess(id, prio);
-                appendLog("Added Process " + id.trim().toUpperCase() + " (Priority " + prio + ").");
-                refreshUI();
-            } catch (IllegalArgumentException ex) {
-                JOptionPane.showMessageDialog(this, ex.getMessage(), "Input Error", JOptionPane.WARNING_MESSAGE);
-            }
-        });
-        JButton remProcBtn = new JButton("Remove Selected");
-        remProcBtn.addActionListener(e -> {
-            String pId = (String) procCombo.getSelectedItem();
-            if (pId != null) {
-                model.removeProcess(pId);
-                appendLog("Removed Process " + pId + " and released its resources.");
-                refreshUI();
-            }
-        });
+        addProcBtn.addActionListener(e -> addProcess());
+        JButton remProcBtn = new JButton("Remove Process");
+        remProcBtn.addActionListener(e -> removeProcess());
         procPanel.add(addProcBtn);
         procPanel.add(remProcBtn);
 
-        // 2. Resource Management
-        JPanel resPanel = new JPanel(new GridLayout(0, 2, 6, 6));
-        resPanel.setBorder(new TitledBorder("Resource Management"));
-        resPanel.add(new JLabel("Resource ID:"));
+        // 2. Resources
+        JPanel resPanel = new JPanel(new GridLayout(0, 2, 5, 5));
+        resPanel.setBorder(new TitledBorder("Resources"));
+        resPanel.add(new JLabel("ID:"));
         resPanel.add(resIdField);
         resPanel.add(new JLabel("Instances:"));
-        resPanel.add(resInstSpinner);
+        resPanel.add(resInstField);
 
         JButton addResBtn = new JButton("Add Resource");
-        addResBtn.addActionListener(e -> {
-            try {
-                String id = resIdField.getText();
-                int inst = (Integer) resInstSpinner.getValue();
-                model.addResource(id, inst);
-                appendLog("Added Resource " + id.trim().toUpperCase() + " (" + inst + " instance(s)).");
-                refreshUI();
-            } catch (IllegalArgumentException ex) {
-                JOptionPane.showMessageDialog(this, ex.getMessage(), "Input Error", JOptionPane.WARNING_MESSAGE);
-            }
-        });
-        JButton remResBtn = new JButton("Remove Selected");
-        remResBtn.addActionListener(e -> {
-            String rId = (String) resCombo.getSelectedItem();
-            if (rId != null) {
-                model.removeResource(rId);
-                appendLog("Removed Resource " + rId + ".");
-                refreshUI();
-            }
-        });
+        addResBtn.addActionListener(e -> addResource());
+        JButton remResBtn = new JButton("Remove Resource");
+        remResBtn.addActionListener(e -> removeResource());
         resPanel.add(addResBtn);
         resPanel.add(remResBtn);
 
-        // 3. Edges: Allocate & Request
-        JPanel edgePanel = new JPanel(new GridLayout(0, 2, 6, 6));
-        edgePanel.setBorder(new TitledBorder("Allocation & Request"));
+        // 3. Allocate & Request
+        JPanel edgePanel = new JPanel(new GridLayout(0, 2, 5, 5));
+        edgePanel.setBorder(new TitledBorder("Edges"));
         edgePanel.add(new JLabel("Process:"));
         edgePanel.add(procCombo);
         edgePanel.add(new JLabel("Resource:"));
         edgePanel.add(resCombo);
 
-        JButton allocBtn = new JButton("Allocate (R -> P)");
-        allocBtn.addActionListener(e -> {
-            String pId = (String) procCombo.getSelectedItem();
-            String rId = (String) resCombo.getSelectedItem();
-            if (pId != null && rId != null) {
-                if (model.allocateResource(rId, pId)) {
-                    appendLog("Allocated " + rId + " -> " + pId + ".");
-                } else {
-                    appendLog("Allocation failed: " + rId + " has 0 available instances.");
-                }
-                refreshUI();
-            }
-        });
-        JButton reqBtn = new JButton("Request (P -> R)");
-        reqBtn.addActionListener(e -> {
-            String pId = (String) procCombo.getSelectedItem();
-            String rId = (String) resCombo.getSelectedItem();
-            if (pId != null && rId != null) {
-                model.requestResource(pId, rId);
-                appendLog("Process " + pId + " requested Resource " + rId + ".");
-                refreshUI();
-            }
-        });
+        JButton allocBtn = new JButton("Allocate (R->P)");
+        allocBtn.addActionListener(e -> allocateEdge());
+        JButton reqBtn = new JButton("Request (P->R)");
+        reqBtn.addActionListener(e -> requestEdge());
         edgePanel.add(allocBtn);
         edgePanel.add(reqBtn);
 
-        // 4. Simulation, Detection & Snapshots
-        JPanel actionPanel = new JPanel(new GridLayout(0, 1, 6, 6));
-        actionPanel.setBorder(new TitledBorder("Detection, Recovery & Snapshots"));
+        // 4. Simulation & File Actions
+        JPanel actionPanel = new JPanel(new GridLayout(0, 1, 5, 5));
+        actionPanel.setBorder(new TitledBorder("Actions"));
 
         JButton presetBtn = new JButton("Load Deadlock Preset");
-        presetBtn.addActionListener(e -> {
-            threadSim.stop();
-            model.loadDeadlockPreset();
-            appendLog("Loaded classic circular-wait preset (P1 holds R1 & requests R2; P2 holds R2 & requests R1).");
-            refreshUI();
-        });
+        presetBtn.addActionListener(e -> loadPreset());
 
         JButton detectBtn = new JButton("Detect Deadlock (DFS)");
-        detectBtn.addActionListener(e -> runDeadlockDetection());
+        detectBtn.addActionListener(e -> detectDeadlock());
 
         JButton resolveBtn = new JButton("Resolve Deadlock");
-        resolveBtn.addActionListener(e -> {
-            SimulationModel.SimProcess victim = model.resolveDeadlock();
-            if (victim == null) {
-                appendLog("No deadlock to resolve.");
-            } else {
-                appendLog("Resolved deadlock by terminating lowest-priority process " + victim + " and releasing its resources.");
-            }
-            refreshUI();
-        });
+        resolveBtn.addActionListener(e -> resolveDeadlock());
 
-        threadSimBtn.addActionListener(e -> {
-            if (threadSim.isRunning()) {
-                threadSim.stop();
-                threadSimBtn.setText("Run Thread Simulation");
-            } else {
-                threadSim.start();
-                threadSimBtn.setText("Stop Thread Simulation");
-            }
-        });
+        threadBtn.addActionListener(e -> toggleThreads());
 
-        JButton layoutBtn = new JButton("Reset Bipartite Layout");
+        JButton layoutBtn = new JButton("Reset Layout");
         layoutBtn.addActionListener(e -> {
             model.resetBipartiteLayout(graphPanel.getWidth(), graphPanel.getHeight());
             graphPanel.repaint();
         });
 
-        JButton saveBtn = new JButton("Save Snapshot...");
-        saveBtn.addActionListener(e -> saveSnapshotDialog());
+        JButton saveBtn = new JButton("Save Snapshot");
+        saveBtn.addActionListener(e -> saveSnapshot());
 
-        JButton loadBtn = new JButton("Load Snapshot...");
-        loadBtn.addActionListener(e -> loadSnapshotDialog());
+        JButton loadBtn = new JButton("Load Snapshot");
+        loadBtn.addActionListener(e -> loadSnapshot());
 
         actionPanel.add(presetBtn);
         actionPanel.add(detectBtn);
         actionPanel.add(resolveBtn);
-        actionPanel.add(threadSimBtn);
+        actionPanel.add(threadBtn);
         actionPanel.add(layoutBtn);
         actionPanel.add(saveBtn);
         actionPanel.add(loadBtn);
 
         west.add(procPanel);
-        west.add(Box.createVerticalStrut(6));
         west.add(resPanel);
-        west.add(Box.createVerticalStrut(6));
         west.add(edgePanel);
-        west.add(Box.createVerticalStrut(6));
         west.add(actionPanel);
         return west;
     }
 
-    private JScrollPane buildSouthLogPanel() {
+    private JScrollPane buildSouthPanel() {
         logArea.setEditable(false);
         logArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        logArea.setMargin(new Insets(6, 8, 6, 8));
         JScrollPane scroll = new JScrollPane(logArea);
-        scroll.setBorder(new TitledBorder("Simulation & Deadlock Event Log"));
+        scroll.setBorder(new TitledBorder("Event Log"));
         return scroll;
     }
 
-    private void runDeadlockDetection() {
+    private void addProcess() {
+        try {
+            String text = procPrioField.getText().trim();
+            if (text.isEmpty()) model.addProcess(procIdField.getText()); // Overloaded method
+            else model.addProcess(procIdField.getText(), Integer.parseInt(text));
+            log("Added Process " + procIdField.getText().trim().toUpperCase());
+            refreshUI();
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Error: " + ex.getMessage());
+        }
+    }
+
+    private void removeProcess() {
+        String pId = (String) procCombo.getSelectedItem();
+        if (pId == null) return;
+        model.removeProcess(pId);
+        log("Removed Process " + pId + " and released its resources.");
+        refreshUI();
+    }
+
+    private void addResource() {
+        try {
+            String text = resInstField.getText().trim();
+            if (text.isEmpty()) model.addResource(resIdField.getText()); // Overloaded method
+            else model.addResource(resIdField.getText(), Integer.parseInt(text));
+            log("Added Resource " + resIdField.getText().trim().toUpperCase());
+            refreshUI();
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Error: " + ex.getMessage());
+        }
+    }
+
+    private void removeResource() {
+        String rId = (String) resCombo.getSelectedItem();
+        if (rId == null) return;
+        model.removeResource(rId);
+        log("Removed Resource " + rId);
+        refreshUI();
+    }
+
+    private void allocateEdge() {
+        String pId = (String) procCombo.getSelectedItem();
+        String rId = (String) resCombo.getSelectedItem();
+        if (pId == null || rId == null) return;
+        boolean ok = model.allocate(rId, pId);
+        log(ok ? "Allocated " + rId + " -> " + pId : "No free instances of " + rId);
+        refreshUI();
+    }
+
+    private void requestEdge() {
+        String pId = (String) procCombo.getSelectedItem();
+        String rId = (String) resCombo.getSelectedItem();
+        if (pId == null || rId == null) return;
+        model.request(pId, rId);
+        log(pId + " requested " + rId);
+        refreshUI();
+    }
+
+    private void loadPreset() {
+        threadSim.stop();
+        threadBtn.setText("Run Thread Simulation");
+        model.loadDeadlockPreset();
+        log("Loaded classic deadlock preset.");
+        refreshUI();
+    }
+
+    private void detectDeadlock() {
         try {
             model.detectDeadlock();
-            appendLog("[DFS] No cycle found. System is deadlock-free.");
-            JOptionPane.showMessageDialog(this, "No deadlock detected in the Resource Allocation Graph.", "System Safe", JOptionPane.INFORMATION_MESSAGE);
+            log("[DFS] System is deadlock-free.");
+            JOptionPane.showMessageDialog(this, "No deadlock detected.");
         } catch (DeadlockDetectedException ex) {
-            appendLog("[ALERT] " + ex.getMessage() + " Deadlocked Processes: " + ex.getDeadlockedProcesses());
-            JOptionPane.showMessageDialog(this, ex.getMessage() + "\nProcesses: " + ex.getDeadlockedProcesses(), "Deadlock Detected", JOptionPane.ERROR_MESSAGE);
+            log("[ALERT] " + ex.getMessage() + " Processes: " + ex.getDeadlockedProcesses());
+            JOptionPane.showMessageDialog(this, ex.getMessage() + "\nProcesses: " + ex.getDeadlockedProcesses(), "Deadlock", JOptionPane.ERROR_MESSAGE);
         }
         graphPanel.repaint();
     }
 
-    private void saveSnapshotDialog() {
+    private void resolveDeadlock() {
+        String victim = model.resolveDeadlock();
+        log(victim == null ? "No deadlock found." : "Resolved: terminated " + victim);
+        refreshUI();
+    }
+
+    private void toggleThreads() {
+        if (threadSim.isRunning()) {
+            threadSim.stop();
+            threadBtn.setText("Run Thread Simulation");
+        } else {
+            threadSim.start();
+            threadBtn.setText("Stop Thread Simulation");
+        }
+    }
+
+    private void saveSnapshot() {
         JFileChooser chooser = new JFileChooser();
-        chooser.setSelectedFile(new File("deadlockcrate_snapshot.ser"));
+        chooser.setSelectedFile(new File("snapshot.ser"));
         if (chooser.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) {
             try {
                 model.saveSnapshot(chooser.getSelectedFile());
-                appendLog("Saved snapshot to " + chooser.getSelectedFile().getName());
+                log("Saved snapshot: " + chooser.getSelectedFile().getName());
             } catch (Exception ex) {
-                JOptionPane.showMessageDialog(this, "Save failed: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+                JOptionPane.showMessageDialog(this, "Save failed: " + ex.getMessage());
             }
         }
     }
 
-    private void loadSnapshotDialog() {
+    private void loadSnapshot() {
         JFileChooser chooser = new JFileChooser();
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
             try {
                 threadSim.stop();
-                threadSimBtn.setText("Run Thread Simulation");
+                threadBtn.setText("Run Thread Simulation");
                 model = SimulationModel.loadSnapshot(chooser.getSelectedFile());
                 graphPanel.setModel(model);
-                threadSim = new ThreadSimulator(model, this::appendLog, this::refreshUI);
-                appendLog("Loaded snapshot from " + chooser.getSelectedFile().getName());
+                threadSim = new ThreadSimulator(model, this);
+                log("Loaded snapshot: " + chooser.getSelectedFile().getName());
                 refreshUI();
             } catch (Exception ex) {
-                JOptionPane.showMessageDialog(this, "Load failed: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+                JOptionPane.showMessageDialog(this, "Load failed: " + ex.getMessage());
             }
         }
     }
 
-    private void refreshUI() {
-        String selectedProc = (String) procCombo.getSelectedItem();
-        String selectedRes = (String) resCombo.getSelectedItem();
+    public void refreshUI() {
+        Object selP = procCombo.getSelectedItem();
+        Object selR = resCombo.getSelectedItem();
         procCombo.removeAllItems();
         resCombo.removeAllItems();
-        for (String id : model.getProcesses().keySet()) procCombo.addItem(id);
-        for (String id : model.getResources().keySet()) resCombo.addItem(id);
-        if (selectedProc != null) procCombo.setSelectedItem(selectedProc);
-        if (selectedRes != null) resCombo.setSelectedItem(selectedRes);
+        for (SimulationModel.SimProcess p : model.processes) procCombo.addItem(p.id);
+        for (SimulationModel.SimResource r : model.resources) resCombo.addItem(r.id);
+        if (selP != null) procCombo.setSelectedItem(selP);
+        if (selR != null) resCombo.setSelectedItem(selR);
         graphPanel.repaint();
     }
 
-    private void appendLog(String msg) {
-        String time = new SimpleDateFormat("HH:mm:ss").format(new Date());
-        logArea.append("[" + time + "] " + msg + "\n");
+    public void log(String msg) {
+        logArea.append(msg + "\n");
         logArea.setCaretPosition(logArea.getDocument().getLength());
     }
 
     public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> {
-            try {
-                UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-            } catch (Exception ignored) {}
-            new MainApp().setVisible(true);
-        });
+        SwingUtilities.invokeLater(() -> new MainApp().setVisible(true));
     }
 }

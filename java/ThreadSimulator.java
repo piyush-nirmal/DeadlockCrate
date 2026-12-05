@@ -1,105 +1,101 @@
 import javax.swing.SwingUtilities;
 import java.util.*;
-import java.util.function.Consumer;
 
 /**
- * Lightweight multithreaded simulation mode where each process runs on its own
- * Thread competing for synchronized resource objects using wait() and notifyAll().
+ * Multithreaded simulation: each process runs in its own Thread
+ * and competes for synchronized resource locks using wait() and notifyAll().
  */
 public class ThreadSimulator {
-    private final SimulationModel model;
-    private final Consumer<String> logger;
-    private final Runnable onUpdate;
-    private final List<Thread> workerThreads = new ArrayList<>();
-    private volatile boolean running = false;
+    private SimulationModel model;
+    private MainApp app;
+    private List<ProcessThread> threads = new ArrayList<>();
+    private boolean running = false;
 
-    public ThreadSimulator(SimulationModel model, Consumer<String> logger, Runnable onUpdate) {
+    public ThreadSimulator(SimulationModel model, MainApp app) {
         this.model = model;
-        this.logger = logger;
-        this.onUpdate = onUpdate;
+        this.app = app;
     }
 
-    public boolean isRunning() {
+    public synchronized boolean isRunning() {
         return running;
     }
 
     public synchronized void start() {
-        if (running) return;
-        List<SimulationModel.SimProcess> procs = new ArrayList<>(model.getProcesses().values());
-        List<SimulationModel.SimResource> ress = new ArrayList<>(model.getResources().values());
-        if (procs.isEmpty() || ress.isEmpty()) {
-            logger.accept("[THREAD-SIM] Add at least 1 process and 1 resource before starting threads.");
-            return;
-        }
-
+        if (running || model.processes.isEmpty() || model.resources.isEmpty()) return;
         running = true;
-        workerThreads.clear();
-        logger.accept("[THREAD-SIM] Starting " + procs.size() + " worker threads competing via wait()/notifyAll()...");
+        threads.clear();
+        app.log("[THREADS] Started " + model.processes.size() + " process threads.");
 
-        for (SimulationModel.SimProcess proc : procs) {
-            Thread t = new Thread(() -> runProcessThread(proc), "Sim-" + proc.getId());
-            t.setPriority(proc.getPriority());
-            t.setDaemon(true);
-            workerThreads.add(t);
+        for (SimulationModel.SimProcess p : new ArrayList<>(model.processes)) {
+            ProcessThread t = new ProcessThread(p);
+            t.setPriority(p.priority);
             t.start();
-        }
-    }
-
-    private void runProcessThread(SimulationModel.SimProcess proc) {
-        Random rng = new Random();
-        while (running && proc.isAlive() && model.getProcesses().containsKey(proc.getId())) {
-            List<SimulationModel.SimResource> ress = new ArrayList<>(model.getResources().values());
-            if (ress.isEmpty()) break;
-            SimulationModel.SimResource target = ress.get(rng.nextInt(ress.size()));
-
-            synchronized (target.getMonitor()) {
-                if (!running || !proc.isAlive()) break;
-
-                if (target.getAvailableInstances() <= 0) {
-                    model.requestResource(proc.getId(), target.getId());
-                    logAndRefresh("[THREAD " + proc.getId() + "] Waiting on " + target.getId() + " via wait()");
-                    try {
-                        target.getMonitor().wait(1400);
-                    } catch (InterruptedException ex) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                }
-
-                if (!running || !proc.isAlive()) break;
-                if (model.allocateResource(target.getId(), proc.getId())) {
-                    logAndRefresh("[THREAD " + proc.getId() + "] Acquired " + target.getId());
-                }
-            }
-
-            try {
-                Thread.sleep(900 + rng.nextInt(700));
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                break;
-            }
+            threads.add(t);
         }
     }
 
     public synchronized void stop() {
         if (!running) return;
         running = false;
-        for (SimulationModel.SimResource res : model.getResources().values()) {
-            synchronized (res.getMonitor()) {
-                res.getMonitor().notifyAll();
+        for (SimulationModel.SimResource r : model.resources) {
+            synchronized (r) {
+                r.notifyAll();
             }
         }
-        for (Thread t : workerThreads) {
+        for (ProcessThread t : threads) {
             t.interrupt();
         }
-        workerThreads.clear();
-        logger.accept("[THREAD-SIM] Stopped all process threads.");
+        threads.clear();
+        app.log("[THREADS] Stopped thread simulation.");
     }
 
-    private void logAndRefresh(String msg) {
+    // Textbook Thread subclass: easier to read and explain in viva
+    private class ProcessThread extends Thread {
+        private SimulationModel.SimProcess process;
+        private Random rand = new Random();
+
+        ProcessThread(SimulationModel.SimProcess process) {
+            this.process = process;
+        }
+
+        @Override
+        public void run() {
+            while (isRunning() && process.alive) {
+                SimulationModel.SimResource r;
+                synchronized (model) {
+                    if (model.resources.isEmpty()) break;
+                    r = model.resources.get(rand.nextInt(model.resources.size()));
+                }
+
+                synchronized (r) {
+                    if (!isRunning() || !process.alive) break;
+                    if (r.available == 0) {
+                        model.request(process.id, r.id);
+                        updateUI("[THREAD " + process.id + "] Waiting on " + r.id + " using wait()");
+                        try {
+                            r.wait(1400);
+                        } catch (InterruptedException e) {
+                            break;
+                        }
+                    }
+                    if (isRunning() && process.alive && model.allocate(r.id, process.id)) {
+                        updateUI("[THREAD " + process.id + "] Acquired " + r.id);
+                    }
+                }
+
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException e) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private void updateUI(String msg) {
         SwingUtilities.invokeLater(() -> {
-            logger.accept(msg);
-            onUpdate.run();
+            app.log(msg);
+            app.refreshUI();
         });
     }
 }
