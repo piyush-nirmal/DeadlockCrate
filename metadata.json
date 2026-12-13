@@ -1,6 +1,0 @@
-{
-  "name": "DeadlockCrate – OS Deadlock Simulator",
-  "description": "Core Java Swing OS Deadlock Simulator and interactive Resource Allocation Graph workbench with DFS cycle detection, priority-based recovery, and multithreaded simulation.",
-  "requestFramePermissions": [],
-  "majorCapabilities": []
-}
